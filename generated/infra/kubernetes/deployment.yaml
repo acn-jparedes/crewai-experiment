@@ -1,0 +1,22 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fastapi-deployment
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: fastapi
+  template:
+    metadata:
+      labels:
+        app: fastapi
+    spec:
+      containers:
+      - name: fastapi
+        image: public.ecr.aws/aws-containers/amazon-ecs-agent:latest
+        ports:
+        - containerPort: 80
+        env:
+        - name: ENV
+          value: "production"

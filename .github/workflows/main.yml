@@ -1,0 +1,40 @@
+name: Main Workflow
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment'
+        required: true
+        type: 'choice'
+        options:
+          - 'dev'
+          - 'non-prod'
+      aws_region:
+        description: 'AWS Region'
+        required: true
+        type:'string'
+      terraform_working_dir:
+        description: 'Terraform Working Directory'
+        required: false
+        default: 'generated/infra/terraform'
+        type:'string'
+      terraform_version:
+        description: 'Terraform Version'
+        required: true
+        type:'string'
+      auto_apply:
+        description: 'Auto Apply'
+        required: false
+        default: 'false'
+        type: 'boolean'
+
+jobs:
+  deploy:
+    uses:./.github/workflows/terraform-deploy.yml
+    with:
+      environment: ${{ github.event.inputs.environment }}
+      aws_region: ${{ github.event.inputs.aws_region }}
+      terraform_working_dir: ${{ github.event.inputs.terraform_working_dir }}
+      terraform_version: ${{ github.event.inputs.terraform_version }}
+      auto_apply: ${{ github.event.inputs.auto_apply }}

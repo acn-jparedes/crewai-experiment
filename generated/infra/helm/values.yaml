@@ -1,0 +1,18 @@
+replicaCount: 3
+
+image:
+  repository: public.ecr.aws/aws-containers/amazon-ecs-agent
+  tag: latest
+  pullPolicy: IfNotPresent
+
+service:
+  type: LoadBalancer
+  port: 80
+
+resources:
+  limits:
+    cpu: 256m
+    memory: 512Mi
+  requests:
+    cpu: 100m
+    memory: 128Mi
