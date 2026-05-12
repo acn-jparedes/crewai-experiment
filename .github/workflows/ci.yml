@@ -1,0 +1,177 @@
+name: CI
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+      - staging
+  pull_request:
+    branches:
+      - main
+      - master
+      - staging
+
+defaults:
+  run:
+    working-directory:./generated/appcode
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    outputs:
+      node_version: ${{ steps.node-version.outputs.version }}
+      python_version: ${{ steps.python-version.outputs.version }}
+      java_version: ${{ steps.java-version.outputs.version }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v3
+
+      - name: Setup Node.js
+        id: node-version
+        if: startsWith(github.repository, 'org/repo-node')
+        uses: actions/setup-node@v3
+        with:
+          node-version: 'latest'
+
+      - name: Setup Python
+        id: python-version
+        if: startsWith(github.repository, 'org/repo-python')
+        uses: actions/setup-python@v4
+        with:
+          python-version: 'latest'
+
+      - name: Setup Java
+        id: java-version
+        if: startsWith(github.repository, 'org/repo-java')
+        uses: actions/setup-java@v3
+        with:
+          java-version: 'latest'
+
+  lint:
+    needs: setup
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory:./generated/appcode
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v3
+
+      - name: Lint Node.js code
+        if: contains(github.repository, 'org/repo-node')
+        run: |
+          if [ -f package.json ]; then npm install && npm run lint; fi
+
+      - name: Lint Python code
+        if: contains(github.repository, 'org/repo-python')
+        run: |
+          if [ -f requirements.txt ]; then pip install -r requirements.txt && pip install flake8 && flake8 .; fi
+
+      - name: Lint Java code
+        if: contains(github.repository, 'org/repo-java')
+        run: |
+          if [ -f pom.xml ]; then mvn clean install; fi
+
+  test:
+    needs: setup
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory:./generated/appcode
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v3
+
+      - name: Test Node.js code
+        if: contains(github.repository, 'org/repo-node')
+        run: |
+          if [ -f package.json ]; then npm install && npm test; fi
+
+      - name: Test Python code
+        if: contains(github.repository, 'org/repo-python')
+        run: |
+          if [ -f requirements.txt ]; then pip install -r requirements.txt && pytest .; fi
+
+      - name: Test Java code
+        if: contains(github.repository, 'org/repo-java')
+        run: |
+          if [ -f pom.xml ]; then mvn clean test; fi
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory:./generated/appcode
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v3
+
+      - name: Build Node.js code
+        if: contains(github.repository, 'org/repo-node')
+        run: |
+          if [ -f package.json ]; then npm install && npm run build; fi
+
+      - name: Build Python code
+        if: contains(github.repository, 'org/repo-python')
+        run: |
+          if [ -f requirements.txt ]; then pip install -r requirements.txt && python setup.py sdist bdist_wheel; fi
+
+      - name: Build Java code
+        if: contains(github.repository, 'org/repo-java')
+        run: |
+          if [ -f pom.xml ]; then mvn clean package; fi
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-artifacts
+          path:./generated/appcode/dist/
+
+  containerized-build:
+    needs: build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory:./generated/appcode
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v3
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          oidc-provider: oidc.eks.<region>.amazonaws.com/<id>
+          role-to-assume: ${{ secrets.GHA_OIDC_ROLE_ARN }}
+          role-duration: 15 minutes
+
+      - name: Login to Amazon ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build Docker image
+        run: |
+          docker build -t ${{ github.repository }}:latest.
+          docker tag ${{ github.repository }}:latest <aws_account_id>.dkr.ecr.<region>.amazonaws.com/${{ github.repository }}:latest
+
+      - name: Push Docker image to ECR
+        run: |
+          docker push <aws_account_id>.dkr.ecr.<region>.amazonaws.com/${{ github.repository }}:latest
+
+      - name: Publish image metadata artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-metadata
+          path: |
+            Dockerfile
+            docker-compose.yml

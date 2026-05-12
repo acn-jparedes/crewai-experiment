@@ -1,0 +1,122 @@
+name: Terraform Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+          - 'dev'
+          - 'non-prod'
+      aws_region:
+        description: 'AWS Region'
+        required: true
+        default: 'us-west-2'
+      terraform_working_dir:
+        description: 'Terraform Working Directory'
+        required: false
+        default: 'generated/infra/terraform'
+      terraform_version:
+        description: 'Terraform Version'
+        required: false
+        default: 'latest'
+      auto_apply:
+        description: 'Auto Apply'
+        required: false
+        default: 'false'
+        type: boolean
+  pull_request:
+    paths:
+      - 'terraform/**'
+  push:
+    branches:
+      - main
+      - master
+      - staging
+    paths:
+      - 'terraform/**'
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  terraform-deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      security-events: write
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v3
+
+    - name: Configure AWS Credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        role-to-assume: ${{ secrets.GHA_OIDC_ROLE_ARN }}
+        aws-region: ${{ github.event_name == 'workflow_dispatch' && github.workflow_dispatch.aws_region || 'us-west-2' }}
+
+    - name: Set up Terraform
+      uses: hashicorp/setup-terraform@v2
+      with:
+        terraform_version: ${{ github.event_name == 'workflow_dispatch' && github.workflow_dispatch.terraform_version || 'latest' }}
+
+    - name: Terraform Working Directory
+      run: mkdir -p ${{ github.event_name == 'workflow_dispatch' && github.workflow_dispatch.terraform_working_dir || 'generated/infra/terraform' }}
+
+    - name: Terraform Format Check
+      working-directory: ${{ github.event_name == 'workflow_dispatch' && github.workflow_dispatch.terraform_working_dir || 'generated/infra/terraform' }}
+      run: terraform fmt -check -recursive
+
+    - name: Terraform Init
+      working-directory: ${{ github.event_name == 'workflow_dispatch' && github.workflow_dispatch.terraform_working_dir || 'generated/infra/terraform' }}
+      run: terraform init -backend=false
+
+    - name: Terraform Validate
+      working-directory: ${{ github.event_name == 'workflow_dispatch' && github.workflow_dispatch.terraform_working_dir || 'generated/infra/terraform' }}
+      run: terraform validate
+
+    - name: Terraform Plan
+      working-directory: ${{ github.event_name == 'workflow_dispatch' && github.workflow_dispatch.terraform_working_dir || 'generated/infra/terraform' }}
+      id: plan
+      run: terraform plan -detailed-exitcode -out=plan.out
+
+    - name: Upload Plan
+      uses: actions/upload-artifact@v4
+      with:
+        name: terraform-plan
+        path: plan.out
+
+    - name: TFLint Check
+      working-directory: ${{ github.event_name == 'workflow_dispatch' && github.workflow_dispatch.terraform_working_dir || 'generated/infra/terraform' }}
+      run: tflint --init --fail-fast --exit-code 1
+
+    - name: TFSec Check
+      working-directory: ${{ github.event_name == 'workflow_dispatch' && github.workflow_dispatch.terraform_working_dir || 'generated/infra/terraform' }}
+      run: tfsec --no-color --format=sarif-latest-v2.1.0 > tfsec-report.sarif
+      if: github.event_name!= 'workflow_dispatch' || github.workflow_dispatch.environment == 'non-prod'
+
+    - name: Upload TFSec Report
+      uses: actions/upload-artifact@v4
+      with:
+        name: tfsec-report
+        path: tfsec-report.sarif
+      if: github.event_name!= 'workflow_dispatch' || github.workflow_dispatch.environment == 'non-prod'
+
+    - name: Require Environment Approval
+      if: github.event_name!= 'workflow_dispatch' && github.workflow_dispatch.environment == 'non-prod'
+      uses: crazy-max/ghaction-github-env-protector@v3
+      with:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        ENVIRONMENT: non-prod
+        APPROVAL_REQUIRED: 'true'
+
+    - name: Terraform Apply
+      if: github.event_name == 'workflow_dispatch' && github.workflow_dispatch.auto_apply == 'true' || github.event_name!= 'workflow_dispatch' && github.workflow_dispatch.environment == 'dev'
+      working-directory: ${{ github.event_name == 'workflow_dispatch' && github.workflow_dispatch.terraform_working_dir || 'generated/infra/terraform' }}
+      run: terraform apply -auto-approve plan.out
