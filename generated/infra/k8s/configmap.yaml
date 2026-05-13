@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: flask-api-config
+data:
+  LOG_LEVEL: "INFO"
+  SECRET_KEY: "<SECRET_KEY>"
