@@ -1,0 +1,4 @@
+apiVersion: v2
+name: flask-api
+description: A Helm chart for deploying a Flask API
+version: 0.1.0

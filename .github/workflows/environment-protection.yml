@@ -1,0 +1,30 @@
+name: Environment Protection
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'terraform/**'
+  push:
+    branches:
+      - main
+      - master
+      - staging
+    paths:
+      - 'terraform/**'
+
+jobs:
+  protect-production:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Check for production deployment
+      run: |
+        if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ github.inputs.environment }}" == "prod" ]]; then
+          echo "Deployment to production is not allowed."
+          exit 1
+        fi
+        if [[ "${{ github.event_name }}"!= "workflow_dispatch" && "${{ github.ref_name }}" == "main" || "${{ github.event_name }}"!= "workflow_dispatch" && "${{ github.ref_name }}" == "master" || "${{ github.event_name }}"!= "workflow_dispatch" && "${{ github.ref_name }}" == "staging" ]]; then
+          echo "Deployment to production is not allowed."
+          exit 1
+        fi
+        echo "Environment check passed."

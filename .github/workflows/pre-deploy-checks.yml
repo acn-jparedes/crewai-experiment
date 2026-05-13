@@ -1,0 +1,106 @@
+name: Pre-Deploy Checks
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'terraform/**'
+  push:
+    branches:
+      - main
+      - master
+      - staging
+    paths:
+      - 'terraform/**'
+
+jobs:
+  pre-deploy-checks:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v3
+
+    - name: Set up Terraform
+      uses: hashicorp/setup-terraform@v2
+      with:
+        terraform_version: "1.5.0"
+
+    - name: Terraform Init
+      working-directory: ${{ github.inputs.terraform_working_dir }}
+      run: terraform init -backend=false
+
+    - name: Terraform Format Check
+      working-directory: ${{ github.inputs.terraform_working_dir }}
+      run: terraform fmt -check -recursive
+
+    - name: Terraform Validate
+      working-directory: ${{ github.inputs.terraform_working_dir }}
+      run: terraform validate
+
+    - name: Terraform Plan
+      working-directory: ${{ github.inputs.terraform_working_dir }}
+      run: terraform plan -out=tfplan -detailed-exitcode
+      id: terraform-plan
+
+    - name: Upload Plan Artifact
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: terraform-plan
+        path: ${{ github.inputs.terraform_working_dir }}/tfplan
+
+    - name: Static Security Checks
+      working-directory: ${{ github.inputs.terraform_working_dir }}
+      run: |
+        echo "Running static security checks..."
+        if command -v tflint &> /dev/null; then
+          echo "Running tflint..."
+          tflint
+        else
+          echo "tflint not found, skipping."
+        fi
+        if command -v tfsec &> /dev/null; then
+          echo "Running tfsec..."
+          tfsec --no-color --format junit > tfsec-results.xml
+        else
+          echo "tfsec not found, skipping."
+        fi
+        if command -v checkov &> /dev/null; then
+          echo "Running checkov..."
+          checkov --directory. --output junit > checkov-results.xml
+        else
+          echo "checkov not found, skipping."
+        fi
+
+    - name: Upload Check Reports
+      uses: actions/upload-artifact@v4
+      with:
+        name: check-reports
+        path: |
+          ${{ github.inputs.terraform_working_dir }}/tflint.log
+          ${{ github.inputs.terraform_working_dir }}/tfsec-results.xml
+          ${{ github.inputs.terraform_working_dir }}/checkov-results.xml
+
+    - name: Fail on High Severity Findings
+      if: ${{ always() }}
+      run: |
+        echo "Checking for high severity findings..."
+        if [[ -f ${{ github.inputs.terraform_working_dir }}/tflint.log ]]; then
+          if grep -q "high" ${{ github.inputs.terraform_working_dir }}/tflint.log; then
+            echo "High severity findings found in tflint. Aborting."
+            exit 1
+          fi
+        fi
+        if [[ -f ${{ github.inputs.terraform_working_dir }}/tfsec-results.xml ]]; then
+          if grep -q "high" ${{ github.inputs.terraform_working_dir }}/tfsec-results.xml; then
+            echo "High severity findings found in tfsec. Aborting."
+            exit 1
+          fi
+        fi
+        if [[ -f ${{ github.inputs.terraform_working_dir }}/checkov-results.xml ]]; then
+          if grep -q "high" ${{ github.inputs.terraform_working_dir }}/checkov-results.xml; then
+            echo "High severity findings found in checkov. Aborting."
+            exit 1
+          fi
+        fi
+        echo "No high severity findings found."

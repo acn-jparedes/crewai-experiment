@@ -1,0 +1,25 @@
+replicaCount: 3
+
+image:
+  repository: <ECR_REPOSITORY_URI>/flask-api
+  tag: latest
+  pullPolicy: Always
+
+service:
+  type: LoadBalancer
+  port: 80
+
+resources:
+  limits:
+    cpu: 200m
+    memory: 128Mi
+  requests:
+    cpu: 100m
+    memory: 64Mi
+
+database:
+  host: <DB_ENDPOINT>
+  port: 5432
+  username: <DB_USERNAME>
+  password: <DB_PASSWORD>
+  name: <DB_NAME>

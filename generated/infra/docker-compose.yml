@@ -1,0 +1,19 @@
+version: '3.8'
+
+services:
+  web:
+    image: <ECR_REPOSITORY_URI>/flask-api:latest
+    ports:
+      - "5000:5000"
+    environment:
+      - DATABASE_URL=postgres://<DB_USERNAME>:<DB_PASSWORD>@<DB_ENDPOINT>:5432/<DB_NAME>
+      - LOG_LEVEL=INFO
+      - SECRET_KEY=<SECRET_KEY>
+  db:
+    image: postgres:latest
+    environment:
+      - POSTGRES_USER=<DB_USERNAME>
+      - POSTGRES_PASSWORD=<DB_PASSWORD>
+      - POSTGRES_DB=<DB_NAME>
+    ports:
+      - "5432:5432"
