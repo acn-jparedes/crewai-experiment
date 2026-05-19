@@ -1,0 +1,6 @@
+version: '3'
+services:
+  web:
+    image: example/image:1.0
+    ports:
+      - "5000:5000"

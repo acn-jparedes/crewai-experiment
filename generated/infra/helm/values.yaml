@@ -1,0 +1,9 @@
+replicaCount: 3
+
+image:
+  repository: example/image
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 80

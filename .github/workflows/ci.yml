@@ -1,0 +1,91 @@
+name: CI Workflow
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+      - staging
+  pull_request:
+    branches:
+      - main
+      - master
+      - staging
+
+defaults:
+  run:
+    working-directory: ./generated/appcode
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Check for requirements.txt or pyproject.toml
+      run: test -f requirements.txt || test -f pyproject.toml
+
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+
+    - name: Cache dependencies
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/pip
+        key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements.txt') }}
+        restore-keys: |
+          ${{ runner.os }}-pip-
+
+    - name: Install dependencies
+      run: |
+        if [ -f requirements.txt ]; then pip install -r requirements.txt; elif [ -f pyproject.toml ]; then pip install.; fi
+
+    - name: Lint code
+      if: hashFiles('**/*.py')!= ''
+      run: |
+        pip install ruff
+        ruff check.
+
+    - name: Run tests
+      if: hashFiles('tests/**/*.py', '**/test_*.py', '**/*_test.py')!= ''
+      run: |
+        pip install pytest
+        pytest -q
+
+    - name: Upload build artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: build-artifacts
+        path: ./dist
+
+    - name: Build Docker image
+      if: hashFiles('Dockerfile')!= ''
+      run: |
+        docker build -t demo-job-1.
+
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        role-to-assume: ${{ secrets.GHA_OIDC_ROLE_ARN }}
+        role-duration-seconds: 900
+
+    - name: Login to Amazon ECR
+      uses: aws-actions/amazon-ecr-login@v2
+
+    - name: Push Docker image to ECR
+      if: hashFiles('Dockerfile')!= ''
+      run: |
+        docker push ${{ secrets.ECR_REPOSITORY_URI }}
+
+    - name: Publish image metadata artifact
+      if: hashFiles('Dockerfile')!= ''
+      run: |
+        echo "::set-output name=image_uri::${{ secrets.ECR_REPOSITORY_URI }}:latest"
