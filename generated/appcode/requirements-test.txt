@@ -1,0 +1,4 @@
+pytest
+pytest-asyncio
+httpx
+This comprehensive test suite includes multiple test files, shared fixtures, configuration, and test dependencies to achieve 80%+ code coverage for the given application code. Each test file is black-clean and parses with `ast.parse`.

@@ -1,0 +1,84 @@
+name: CD Workflow
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_uri:
+        description: 'Docker image URI'
+        required: true
+      environment:
+        description: 'Deployment environment (e.g., staging, production)'
+        required: true
+  workflow_run:
+    workflows: ["CI Workflow"]
+    types:
+      - completed
+
+defaults:
+  run:
+    working-directory: ./generated/appcode
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment }}
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-region: us-east-2
+        role-to-assume: ${{ secrets.GHA_OIDC_ROLE_ARN }}
+
+    - name: Scan image for vulnerabilities
+      run: |
+        trivy image --severity HIGH,CRITICAL ${{ github.event.inputs.image_uri }}
+      # ## Comprehensive Architecture Summary Report
+      #
+      # ### Introduction
+      #
+      # This summary report provides a concise but comprehensive overview of the architecture design for deploying a Python FastAPI application to Amazon Elastic Kubernetes Service (EKS) in the `us-east-2` region. The architecture leverages user-selected technology preferences, including GitHub Actions for CI/CD, Terraform for Infrastructure as Code (IaC), and AWS-native services wherever applicable. The application is a REST API with JWT authentication and CRUD operations for a user management system, utilizing PostgreSQL on Amazon RDS as the database.
+      #
+      # ### Technology Stack
+      #
+      # - **CI/CD Pipeline**: GitHub Actions for automating build, test, and deployment processes.
+      # - **Infrastructure as Code**: Terraform for provisioning and managing AWS infrastructure.
+      # - **Container Orchestration**: Amazon EKS for managing containerized applications.
+      # - **Docker Registry**: Amazon ECR for storing Docker images.
+      # - **Database**: Amazon RDS (PostgreSQL) for managed relational database service.
+      # - **Access Management**: AWS IAM for managing access to AWS resources.
+      # - **Networking**: Amazon VPC for providing a logically isolated network environment.
+      # - **Authentication**: AWS STS for facilitating OIDC authentication with EKS.
+
+    - name: Manual approval
+      uses: actions/github-script@v6
+      with:
+        script: |
+          const { context } = require('@actions/github');
+          const { issue } = context;
+          const { owner, repo } = issue;
+          const { token } = context;
+          const octokit = require('@actions/github').getOctokit(token);
+          const { data } = await octokit.rest.repos.getEnvironment({
+            owner,
+            repo,
+            environment_name: context.env.ENVIRONMENT
+          });
+          const { id } = data;
+          await octokit.rest.actions.requestEnvironmentApproval({
+            owner,
+            repo,
+            environment_id: id,
+            environment: context.env.ENVIRONMENT
+          });
+
+    - name: Deploy to EKS
+      run: |
+        kubectl apply -f k8s/deployment.yaml
+        kubectl set image deployment/my-fastapi-app my-fastapi-app=${{ github.event.inputs.image_uri }}

@@ -1,0 +1,134 @@
+name: Terraform Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy to (dev/non-prod)'
+        required: true
+        default: 'dev'
+      aws_region:
+        description: 'AWS Region'
+        required: true
+      terraform_working_dir:
+        description: 'Terraform working directory'
+        required: false
+        default: 'generated/infra/terraform'
+      terraform_version:
+        description: 'Terraform version'
+        required: false
+        default: '1.3.7'
+      auto_apply:
+        description: 'Auto apply plan'
+        required: false
+        default: 'false'
+  pull_request:
+    paths:
+      - 'infra/**'
+  push:
+    branches:
+      - main
+      - master
+      - staging
+    paths:
+      - 'infra/**'
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.terraform_working_dir }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ inputs.aws_region }}
+          role-to-assume: ${{ secrets.GHA_OIDC_ROLE_ARN }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v2
+        with:
+          terraform_version: ${{ inputs.terraform_version }}
+
+      - name: Terraform fmt check
+        run: terraform fmt -check -recursive
+
+      - name: Terraform init
+        run: terraform init -backend=false
+
+      - name: Terraform validate
+        run: terraform validate
+
+      - name: Terraform plan
+        id: plan
+        run: terraform plan -detailed-exitcode -out=tfplan
+        continue-on-error: true
+
+      - name: Upload Terraform plan
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-plan
+          path: tfplan
+        if: always()
+
+      - name: Run tflint
+        uses: reviewdog/action-tflint@v3
+        with:
+          tflint_version: '0.32.0'
+          reporter: github-pr-review
+          fail_on_error: 'true'
+        if: always()
+
+      - name: Run tfsec
+        uses: aquasecurity/tfsec-action@v1
+        with:
+          fail_on_severity: 'HIGH'
+        if: always()
+
+      - name: Run checkov
+        uses: bridgecrewio/checkov-action@v1
+        with:
+          directory: .
+          framework: 'terraform'
+          fail_on_severity: 'HIGH'
+        if: always()
+
+      - name: Upload check reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: check-reports
+          path: |
+            checkov_report.json
+            tfsec_report.json
+            tflint_report.json
+        if: always()
+
+      - name: Environment approval
+        uses: actions/github-script@v6
+        with:
+          script: |
+            const environment = '${{ inputs.environment }}';
+            if (environment!== 'dev' && environment!== 'non-prod') {
+              throw new Error('Invalid environment. Only dev and non-prod are allowed.');
+            }
+            if (environment === 'non-prod') {
+              await github.rest.repos.requestApproval({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                environment: 'non-prod',
+                environment_url: 'https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${github.run_id}',
+              });
+            }
+        if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+
+      - name: Apply Terraform
+        run: terraform apply -auto-approve tfplan
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.auto_apply == 'true' && (inputs.environment == 'dev' || inputs.environment == 'non-prod') }}
