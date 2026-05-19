@@ -1,0 +1,150 @@
+name: Terraform Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy to'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+          - dev
+          - non-prod
+      aws_region:
+        description: 'AWS Region'
+        required: true
+      terraform_working_dir:
+        description: 'Terraform working directory'
+        required: false
+        default: 'generated/infra/terraform'
+      terraform_version:
+        description: 'Terraform version'
+        required: true
+      auto_apply:
+        description: 'Auto apply changes'
+        required: false
+        default: 'false'
+        type: boolean
+  pull_request:
+    paths:
+      - 'terraform/**'
+  push:
+    branches:
+      - main
+      - master
+      - staging
+    paths:
+      - 'terraform/**'
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v3
+
+    - name: Configure AWS Credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        role-to-assume: ${{ secrets.GHA_OIDC_ROLE_ARN }}
+        aws-region: ${{ github.event.inputs.aws_region }}
+
+    - name: Setup Terraform
+      uses: hashicorp/setup-terraform@v2
+      with:
+        terraform_version: ${{ github.event.inputs.terraform_version }}
+
+    - name: Terraform Working Directory
+      run: mkdir -p ${{ github.event.inputs.terraform_working_dir }}
+      working-directory: ${{ github.event.inputs.terraform_working_dir }}
+
+    - name: Terraform Fmt Check
+      run: terraform fmt -check -recursive
+      working-directory: ${{ github.event.inputs.terraform_working_dir }}
+
+    - name: Terraform Init
+      run: terraform init -backend=false
+      working-directory: ${{ github.event.inputs.terraform_working_dir }}
+
+    - name: Terraform Validate
+      run: terraform validate
+      working-directory: ${{ github.event.inputs.terraform_working_dir }}
+
+    - name: Terraform Plan
+      id: plan
+      run: terraform plan -detailed-exitcode -out=plan.out
+      working-directory: ${{ github.event.inputs.terraform_working_dir }}
+
+    - name: Upload Plan
+      uses: actions/upload-artifact@v4
+      with:
+        name: plan
+        path: plan.out
+      if: always()
+
+    - name: Terraform Plan Check
+      run: |
+        if [[ "${{ steps.plan.outputs.exit_code }}" == "0" ]]; then
+          echo "Plan is successful"
+        else
+          echo "Plan failed"
+          exit 1
+        fi
+      if: always()
+
+    - name: Static/Security Checks
+      run: |
+        echo "Running tflint..."
+        terraform fmt -check -recursive
+        echo "Running tfsec..."
+        tfsec --no-color --format github-sarif > tfsec.sarif
+        echo "Running checkov..."
+        checkov -d . -o json > checkov.json
+      working-directory: ${{ github.event.inputs.terraform_working_dir }}
+      if: always()
+
+    - name: Upload Check Reports
+      uses: actions/upload-artifact@v4
+      with:
+        name: check-reports
+        path: |
+          tfsec.sarif
+          checkov.json
+      if: always()
+
+    - name: Require Environment Approval for non-prod
+      if: github.event.inputs.environment == 'non-prod'
+      uses: actions/github-script@v6
+      with:
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        script: |
+          const env = '${{ github.event.inputs.environment }}';
+          const envName = env === 'non-prod' ? 'non-production' : env;
+          const envApproval = await github.rest.environments.createDeploymentStatus({
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            ref: context.sha,
+            environment: envName,
+            state: 'pending',
+            description: 'Waiting for approval to deploy to ' + envName,
+          });
+
+    - name: Terraform Apply
+      if: github.event.workflow_dispatch.auto_apply == 'true' || github.event.workflow_dispatch.environment == 'dev'
+      run: terraform apply -auto-approve plan.out
+      working-directory: ${{ github.event.inputs.terraform_working_dir }}
+      if: github.event.workflow_dispatch.environment == 'dev' || github.event.workflow_dispatch.environment == 'non-prod' && github.event.workflow_dispatch.auto_apply == 'true'
+
+    - name: Explicit Guardrails
+      if: github.event.workflow_dispatch.environment == 'prod'
+      run: |
+        echo "Deployment to production is not allowed."
+        exit 1

@@ -1,0 +1,47 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fastapi-deployment-staging
+  labels:
+    app: fastapi-staging
+spec:
+  replicas: 5
+  selector:
+    matchLabels:
+      app: fastapi-staging
+  template:
+    metadata:
+      labels:
+        app: fastapi-staging
+    spec:
+      containers:
+      - name: fastapi
+        image: <ECR_REPOSITORY_URI>/fastapi:latest
+        ports:
+        - containerPort: 80
+        env:
+        - name: DB_HOST
+          valueFrom:
+            secretKeyRef:
+              name: db-secret-staging
+              key: host
+        - name: DB_PORT
+          valueFrom:
+            secretKeyRef:
+              name: db-secret-staging
+              key: port
+        - name: DB_USER
+          valueFrom:
+            secretKeyRef:
+              name: db-secret-staging
+              key: username
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: db-secret-staging
+              key: password
+        - name: JWT_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: jwt-secret-staging
+              key: secret_key

@@ -1,0 +1,30 @@
+replicaCount: 3
+
+image:
+  repository: <ECR_REPOSITORY_URI>/fastapi
+  tag: latest
+  pullPolicy: IfNotPresent
+
+service:
+  type: LoadBalancer
+  port: 80
+
+resources:
+  limits:
+    cpu: 200m
+    memory: 128Mi
+  requests:
+    cpu: 100m
+    memory: 64Mi
+
+env:
+  - name: DB_HOST
+    value: <RDS_ENDPOINT>
+  - name: DB_PORT
+    value: <RDS_PORT>
+  - name: DB_USER
+    value: <RDS_USERNAME>
+  - name: DB_PASSWORD
+    value: <RDS_PASSWORD>
+  - name: JWT_SECRET_KEY
+    value: <JWT_SECRET_KEY>
