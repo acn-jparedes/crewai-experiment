@@ -1,0 +1,23 @@
+replicaCount: 3
+
+image:
+  repository: 1234567890.dkr.ecr.us-east-2.amazonaws.com/user-management-api
+  tag: latest
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: true
+  hosts:
+    - host: api.example.com
+      paths:
+        - /
+
+config:
+  JWT_SECRET: example_jwt_secret
+
+secrets:
+  database_url: <base64_encoded_database_url>

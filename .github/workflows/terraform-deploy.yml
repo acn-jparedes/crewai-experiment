@@ -1,0 +1,130 @@
+name: Terraform Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment'
+        required: true
+        default: 'dev'
+      region:
+        description: 'AWS region'
+        required: true
+      terraform_working_dir:
+        description: 'Terraform working directory'
+        required: false
+        default: 'generated/infra/terraform'
+      terraform_version:
+        description: 'Terraform version'
+        required: false
+        default: '1.3.7'
+      auto_apply:
+        description: 'Automatically apply the plan'
+        required: false
+        default: 'false'
+  pull_request:
+    paths:
+      - 'infra/**'
+  push:
+    branches:
+      - main
+      - master
+      - staging
+    paths:
+      - 'infra/**'
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  pre-deploy-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v2
+        with:
+          terraform_version: ${{ github.event.inputs.terraform_version }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ github.event.inputs.region }}
+          role-to-assume: ${{ secrets.GHA_OIDC_ROLE_ARN }}
+          role-duration-seconds: 900
+
+      - name: Terraform fmt check
+        run: terraform fmt -check -recursive
+        working-directory: ${{ github.event.inputs.terraform_working_dir }}
+
+      - name: Terraform init
+        run: terraform init -backend=false
+        working-directory: ${{ github.event.inputs.terraform_working_dir }}
+
+      - name: Terraform validate
+        run: terraform validate
+        working-directory: ${{ github.event.inputs.terraform_working_dir }}
+
+      - name: Terraform plan
+        run: terraform plan -out=plan.tfplan -detailed-exitcode
+        working-directory: ${{ github.event.inputs.terraform_working_dir }}
+
+      - name: Upload Terraform plan
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-plan
+          path: plan.tfplan
+          working-directory: ${{ github.event.inputs.terraform_working_dir }}
+
+      - name: Run tflint
+        uses: reviewdog/action-tflint@v3
+        with:
+          tflint_version: '0.35.0'
+          working-directory: ${{ github.event.inputs.terraform_working_dir }}
+
+      - name: Run tfsec
+        uses: aquasecurity/tfsec-github-action@v1
+        with:
+          scan-path: ${{ github.event.inputs.terraform_working_dir }}
+
+      - name: Run checkov
+        uses: bridgecrewio/checkov-action@v1
+        with:
+          directory: ${{ github.event.inputs.terraform_working_dir }}
+
+  deploy:
+    needs: pre-deploy-checks
+    runs-on: ubuntu-latest
+    if: >
+      github.event_name == 'workflow_dispatch' &&
+      inputs.auto_apply == 'true' &&
+      (inputs.environment == 'dev' || inputs.environment == 'nonprod')
+    environment: ${{ github.event.inputs.environment }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Download Terraform plan
+        uses: actions/download-artifact@v4
+        with:
+          name: terraform-plan
+          path: ${{ github.event.inputs.terraform_working_dir }}
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v2
+        with:
+          terraform_version: ${{ github.event.inputs.terraform_version }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ github.event.inputs.region }}
+          role-to-assume: ${{ secrets.GHA_OIDC_ROLE_ARN }}
+          role-duration-seconds: 900
+
+      - name: Terraform apply
+        run: terraform apply -auto-approve plan.tfplan
+        working-directory: ${{ github.event.inputs.terraform_working_dir }}

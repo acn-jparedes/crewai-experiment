@@ -1,0 +1,74 @@
+name: CD Workflow
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_uri:
+        description: 'Image URI'
+        required: true
+      artifact_path:
+        description: 'Artifact path'
+        required: true
+  workflow_run:
+    workflows: ["CI Workflow"]
+    types:
+      - completed
+
+defaults:
+  run:
+    working-directory: ./generated/appcode
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  vulnerability_scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      - name: Scan for vulnerabilities
+        uses: aquasecurity/trivy-action@v4
+        with:
+          image-ref: ${{ github.event.inputs.image_uri }}
+          exit-code: 1
+          severity: 'HIGH,CRITICAL'
+          format: 'template'
+          template: 'vuln.tpl'
+          output: 'trivy-results.sarif'
+
+  manual_approval:
+    name: Manual Approval
+    needs: vulnerability_scan
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Manual approval required
+        run: echo "Please approve the deployment"
+
+  deploy:
+    needs: manual_approval
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-account-id: ${{ secrets.AWS_ACCOUNT_ID }}
+          role-to-assume: ${{ secrets.GHA_OIDC_ROLE_ARN }}
+      - name: Deploy to EKS
+        if: ${{ contains(github.event.head_commit.message, '[EKS]') }}
+        run: |
+          kubectl apply -f deployment.yaml
+          helm upgrade --install my-app.
+      - name: Deploy to ECS
+        if: ${{ contains(github.event.head_commit.message, '[ECS]') }}
+        run: |
+          aws ecs deploy --cluster my-cluster --service my-service --force-new-deployment
+          aws ecs update-service --cluster my-cluster --service my-service --force-new-deployment
+      - name: Deploy to Lambda
+        if: ${{ contains(github.event.head_commit.message, '[Lambda]') }}
+        run: |
+          aws lambda update-function-code --function-name my-function --zip-file fileb://${{ github.event.inputs.artifact_path }}

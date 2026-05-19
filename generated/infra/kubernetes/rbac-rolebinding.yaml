@@ -1,0 +1,13 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: user-management-api-rolebinding
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: user-management-api-role
+subjects:
+- kind: ServiceAccount
+  name: default
+  namespace: default
+### High Availability and Disaster Recovery
