@@ -1,0 +1,47 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fastapi-deployment-dev
+  labels:
+    app: fastapi-dev
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: fastapi-dev
+  template:
+    metadata:
+      labels:
+        app: fastapi-dev
+    spec:
+      containers:
+      - name: fastapi
+        image: <ECR_REPOSITORY_URI>/fastapi:latest
+        ports:
+        - containerPort: 80
+        env:
+        - name: DB_HOST
+          valueFrom:
+            secretKeyRef:
+              name: db-secret-dev
+              key: host
+        - name: DB_PORT
+          valueFrom:
+            secretKeyRef:
+              name: db-secret-dev
+              key: port
+        - name: DB_USER
+          valueFrom:
+            secretKeyRef:
+              name: db-secret-dev
+              key: username
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: db-secret-dev
+              key: password
+        - name: JWT_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: jwt-secret-dev
+              key: secret_key
